@@ -63,20 +63,66 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
-cv.addEventListener('mousedown', e => {
-  Snd.init();
+/* касание / клик по экрану: меню, выбор ответа, «дальше» в диалогах */
+const isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+if (isTouch) document.body.classList.add('is-touch');
+let touchRun = false;
+function goFullscreen() {
+  if (!isTouch) return;
+  const el = document.documentElement;
+  try {
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      el.requestFullscreen({ navigationUI: 'hide' }).then(() => {
+        if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
+      }).catch(() => {});
+    }
+  } catch (e) { /* iPhone не умеет — не страшно */ }
+}
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  Snd.init(); goFullscreen();
   const r = cv.getBoundingClientRect();
   const mx = (e.clientX - r.left) * W / r.width, my = (e.clientY - r.top) * H / r.height;
   if (state === 'menu') {
-    menuItems().forEach((it, i) => { if (Math.abs(my - (330 + i * 48)) < 20 && Math.abs(mx - W / 2) < 200) { menuSel = i; pressed.Enter = true; } });
-  } else pressed.Enter = true;
+    menuItems().forEach((it, i) => { if (Math.abs(my - (274 + i * 48)) < 22 && Math.abs(mx - W / 2) < 200) { menuSel = i; pressed.Enter = true; } });
+    return;
+  }
+  if (dlg && dlg.opts && dlg._rects) {
+    const hit = dlg._rects.findIndex(q => mx >= q.x && mx <= q.x + q.w && my >= q.y && my <= q.y + q.h);
+    if (hit >= 0) { dlg.sel = hit; pressed.Enter = true; }
+    return;
+  }
+  if (dlg || state === 'dead' || state === 'final' || notebook) pressed.Enter = true;
 });
+/* сенсорные кнопки */
+function bindHold(id, codes) {
+  const el = document.getElementById(id); if (!el) return;
+  const down = e => { e.preventDefault(); Snd.init(); goFullscreen(); el.classList.add('down'); try { el.setPointerCapture(e.pointerId); } catch (_) {} for (const c of codes) { if (!keys[c]) pressed[c] = true; keys[c] = true; } };
+  const up = e => { e.preventDefault(); el.classList.remove('down'); for (const c of codes) keys[c] = false; };
+  el.addEventListener('pointerdown', down);
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('lostpointercapture', up);
+  el.addEventListener('contextmenu', e => e.preventDefault());
+}
+bindHold('bLeft', ['ArrowLeft']);
+bindHold('bRight', ['ArrowRight']);
+bindHold('bDown', ['ArrowDown']);
+bindHold('bJump', ['Space']);
+bindHold('bAct', ['KeyE']);
+(() => {
+  const run = document.getElementById('bRun');
+  if (run) run.addEventListener('pointerdown', e => { e.preventDefault(); Snd.init(); touchRun = !touchRun; run.classList.toggle('on', touchRun); });
+  const menu = document.getElementById('bMenu');
+  if (menu) menu.addEventListener('pointerdown', e => { e.preventDefault(); pressed.Escape = true; });
+})();
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault());
+const TXT = (pc, mob) => isTouch ? mob : pc;
 const K = {
   left: () => keys.ArrowLeft || keys.KeyA,
   right: () => keys.ArrowRight || keys.KeyD,
   down: () => keys.ArrowDown || keys.KeyS,
   jump: () => pressed.Space || pressed.KeyW || pressed.ArrowUp,
-  run: () => keys.ShiftLeft || keys.ShiftRight,
+  run: () => keys.ShiftLeft || keys.ShiftRight || touchRun,
   act: () => pressed.KeyE || pressed.Enter,
   ok: () => pressed.Enter || pressed.KeyE || pressed.Space,
 };
@@ -734,14 +780,14 @@ function drawL1() {
   if (now < L.cpMsg) { ctx.textAlign = 'center'; ctx.fillStyle = '#9fe0a0'; ctx.font = 'bold 18px ' + FONT; ctx.fillText('Точка сохранения', W / 2, 80); }
   if (!dlg && now - L.startAt < 9000 && L.cp === 0 && state === 'l1') {
     ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(220,220,235,.75)'; ctx.font = '14px ' + FONT;
-    ctx.fillText('A/D — идти · Shift — бежать · Пробел — прыжок · S — спрыгнуть вниз', W / 2, H - 20);
+    ctx.fillText(TXT('A/D — идти · Shift — бежать · Пробел — прыжок · S — спрыгнуть вниз', '◀ ▶ — идти · БЕГ — включить бег · ⤒ — прыжок · ▼ — спрыгнуть'), W / 2, isTouch ? 150 : H - 20);
   }
   if (state === 'dead') {
     const k = clamp((now - deadAt) / 900, 0, 1);
     ctx.fillStyle = 'rgba(90,0,0,' + (0.65 * k) + ')'; ctx.fillRect(0, 0, W, H);
     ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,220,220,' + k + ')';
     ctx.font = 'bold 54px ' + FONT; ctx.fillText('ТЕБЯ ПОЙМАЛИ', W / 2, H / 2 - 10);
-    ctx.font = '18px ' + FONT; ctx.fillText('Enter — попробовать снова · Esc — меню', W / 2, H / 2 + 30);
+    ctx.font = '18px ' + FONT; ctx.fillText(TXT('Enter — попробовать снова · Esc — меню', 'Коснись экрана — попробовать снова'), W / 2, H / 2 + 30);
   }
 }
 
@@ -963,9 +1009,9 @@ function drawL2() {
   }
   drawBubble(player);
   if (Math.abs(player.x + 14 - L.doorX) < 50 && !L.busy && !dlg) {
-    ctx.fillStyle = 'rgba(0,0,0,.7)'; rr(ctx, L.doorX - 70, GROUND - 160, 140, 30, 8); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,.7)'; rr(ctx, L.doorX - 80, GROUND - 160, 160, 30, 8); ctx.fill();
     ctx.fillStyle = '#fff'; ctx.font = 'bold 15px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('E — войти', L.doorX, GROUND - 145);
+    ctx.fillText(TXT('E — войти', 'ДЕЙСТ. — войти'), L.doorX, GROUND - 145);
   }
   ctx.restore();
 
@@ -1153,7 +1199,7 @@ function drawNotebook() {
   ctx.restore();
   if (!notebook.signing) {
     ctx.fillStyle = '#fff'; ctx.font = 'bold 18px ' + FONT; ctx.textAlign = 'center';
-    ctx.fillText('E — поставить подпись', W / 2, 480);
+    ctx.fillText(TXT('E — поставить подпись', 'Коснись тетради — поставить подпись'), W / 2, 480);
   }
 }
 
@@ -1225,7 +1271,7 @@ function drawFinal() {
     ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#ff4b4b'; ctx.font = 'bold 30px ' + FONT; ctx.fillText('КОНЕЦ 2 УРОВНЯ', 700, 420);
     ctx.fillStyle = 'rgba(255,220,220,.85)'; ctx.font = '18px ' + FONT; ctx.fillText('Продолжение следует… Ночь только начинается.', 700, 450);
-    ctx.font = '14px ' + FONT; ctx.fillText('Enter — в меню', 700, 480);
+    ctx.font = '14px ' + FONT; ctx.fillText(TXT('Enter — в меню', 'Коснись экрана — в меню'), 700, 480);
   }
 }
 
@@ -1281,7 +1327,7 @@ function drawMenu() {
     ctx.fillText(t, W / 2, y + 4);
   });
   ctx.fillStyle = 'rgba(200,200,210,.5)'; ctx.font = '13px ' + FONT;
-  ctx.fillText('↑ ↓ — выбор · Enter — начать · Esc — выход в меню во время игры', W / 2, 408);
+  ctx.fillText(TXT('↑ ↓ — выбор · Enter — начать · Esc — выход в меню во время игры', 'Коснись пункта, чтобы начать · играй горизонтально'), W / 2, 408);
 }
 
 /* ============================================================
@@ -1310,8 +1356,10 @@ function drawDialog() {
   ctx.fillStyle = evil ? '#ffd0d0' : '#f2f2f2';
   lines.forEach((l, i) => ctx.fillText(l, x + 20, y + (dlg.speaker ? 56 : 36) + i * 26));
   if (dlg.opts) {
+    dlg._rects = [];
     dlg.opts.forEach((o, i) => {
       const oy = y + h - optH + i * 32 + 6;
+      dlg._rects.push({ x: x + 18 + sx, y: oy + sy - 4, w: 340, h: 34 });
       ctx.fillStyle = i === dlg.sel ? 'rgba(127,192,255,.25)' : 'rgba(255,255,255,.05)';
       rr(ctx, x + 18, oy, 340, 26, 6); ctx.fill();
       ctx.fillStyle = i === dlg.sel ? '#fff' : '#aaa'; ctx.font = '17px ' + FONT;
@@ -1319,7 +1367,7 @@ function drawDialog() {
     });
   } else if (dlg.shown >= dlg.text.length) {
     ctx.fillStyle = 'rgba(255,255,255,' + (0.4 + 0.4 * Math.sin(T * 0.15)) + ')'; ctx.font = '13px ' + FONT; ctx.textAlign = 'right';
-    ctx.fillText('Enter ▶', x + w - 16, y + h - 12);
+    ctx.fillText(TXT('Enter ▶', 'Коснись ▶'), x + w - 16, y + h - 12);
   }
   ctx.restore();
 }
@@ -1327,8 +1375,11 @@ function drawDialog() {
 /* ============================================================
    ЦИКЛ ИГРЫ
    ============================================================ */
+let ctrlHidden = null;
 function step() {
   now += 1000 / 60; T++;
+  const hide = state === 'menu' || state === 'final';
+  if (hide !== ctrlHidden) { ctrlHidden = hide; document.body.classList.toggle('no-controls', hide); }
   for (let i = waiters.length - 1; i >= 0; i--) {
     const w = waiters[i];
     if (w.tok !== scriptToken) { waiters.splice(i, 1); continue; }
